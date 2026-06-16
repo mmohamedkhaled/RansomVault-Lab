@@ -7,6 +7,7 @@ operations. File-format packing is delegated to :mod:`ransomvault.container`.
 from __future__ import annotations
 
 import os
+from typing import Union
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding as asym_padding
@@ -17,7 +18,7 @@ from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 from . import constants as C
 from . import container as ctr
 
-PasswordLike = str | bytes
+PasswordLike = Union[str, bytes]
 
 
 def _oaep() -> asym_padding.OAEP:
