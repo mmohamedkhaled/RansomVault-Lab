@@ -4,7 +4,7 @@
 > **ransomware crypto model** — AES-256-GCM authenticated encryption with an
 > RSA-4096 hybrid key scheme (the same architecture real ransomware uses).
 
-![CI](https://img.shields.io/badge/CI-passing-brightgreen)
+[![CI](https://github.com/mmohamedkhaled/RansomVault-Lab/actions/workflows/ci.yml/badge.svg)](https://github.com/mmohamedkhaled/RansomVault-Lab/actions/workflows/ci.yml)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 ![Python](https://img.shields.io/badge/python-3.9%2B-blue)
 ![Code style](https://img.shields.io/badge/code%20style-ruff-black)
