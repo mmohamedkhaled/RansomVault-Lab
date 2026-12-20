@@ -1,0 +1,7 @@
+# Exact runtime versions used to test this project on Python 3.12.
+# Install with:  pip install -r requirements.txt && pip install --no-deps -e .
+# pyproject.toml keeps looser ranges (cryptography>=41.0) so the package can
+# also install on Python 3.9 to 3.11, which CI tests separately.
+cffi==2.1.1
+cryptography==51.0.1
+pycparser==3.12

@@ -35,8 +35,16 @@ def test_hybrid_wrong_private_key_rejected():
     pub_a = crypto.generate_rsa_keypair()[1]
     priv_b = crypto.generate_rsa_keypair()[0]
     blob = crypto.encrypt_bytes_hybrid(b"data", pub_a)
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError):  # RSA-OAEP unwrap fails
         crypto.decrypt_bytes_hybrid(blob, priv_b)
+
+
+@pytest.mark.parametrize("cut", [10, 20, 100])
+def test_hybrid_truncated_blob_rejected(keypair, cut):
+    priv, pub = keypair
+    blob = crypto.encrypt_bytes_hybrid(b"data", pub)
+    with pytest.raises(ValueError, match="Truncated"):
+        crypto.decrypt_bytes_hybrid(blob[:cut], priv)
 
 
 def test_hybrid_file_roundtrip(keypair, tmp_path):

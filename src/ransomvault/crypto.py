@@ -12,6 +12,7 @@ from typing import Union
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding as asym_padding
 from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey, RSAPublicKey
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
@@ -27,6 +28,15 @@ def _oaep() -> asym_padding.OAEP:
         algorithm=hashes.SHA256(),
         label=None,
     )
+
+
+def _write_private(path: str, data: bytes) -> None:
+    """Write secret material so that only the owner can read it (mode 0600 on POSIX)."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(data)
+    # os.open only applies the mode to new files; tighten an existing file too.
+    os.chmod(path, 0o600)
 
 
 # --------------------------------------------------------------------------- #
@@ -48,7 +58,11 @@ def derive_key(password: PasswordLike, salt: bytes) -> bytes:
 
 
 def load_keyfile(path: str) -> bytes:
-    """Load a symmetric key file; hash to 32 bytes if not already 32."""
+    """Load a symmetric key file.
+
+    A file of exactly 32 bytes is used as the key. Any other file is hashed
+    with SHA-256 to give a 32 byte key (so any file can act as a key file).
+    """
     with open(path, "rb") as fh:
         key = fh.read()
     if len(key) != C.KEY_SIZE:
@@ -59,32 +73,30 @@ def load_keyfile(path: str) -> bytes:
 
 
 def save_keyfile(path: str, key: bytes) -> None:
-    """Write a symmetric key to disk."""
-    with open(path, "wb") as fh:
-        fh.write(key)
+    """Write a symmetric key to disk, readable only by the owner."""
+    _write_private(path, key)
 
 
 # --------------------------------------------------------------------------- #
 # RSA keypair handling
 # --------------------------------------------------------------------------- #
-def generate_rsa_keypair(bits: int = C.RSA_KEY_SIZE) -> tuple[object, object]:
+def generate_rsa_keypair(bits: int = C.RSA_KEY_SIZE) -> tuple[RSAPrivateKey, RSAPublicKey]:
     """Generate an RSA keypair; returns (private_key, public_key)."""
     private_key = rsa.generate_private_key(public_exponent=65537, key_size=bits)
     return private_key, private_key.public_key()
 
 
-def save_rsa_private_key(path: str, private_key: object) -> None:
-    """Serialize an RSA private key to PEM (unencrypted)."""
+def save_rsa_private_key(path: str, private_key: RSAPrivateKey) -> None:
+    """Serialize an RSA private key to PEM (not passphrase protected), owner only."""
     data = private_key.private_bytes(
         encoding=serialization.Encoding.PEM,
         format=serialization.PrivateFormat.PKCS8,
         encryption_algorithm=serialization.NoEncryption(),
     )
-    with open(path, "wb") as fh:
-        fh.write(data)
+    _write_private(path, data)
 
 
-def save_rsa_public_key(path: str, public_key: object) -> None:
+def save_rsa_public_key(path: str, public_key: RSAPublicKey) -> None:
     """Serialize an RSA public key to PEM."""
     data = public_key.public_bytes(
         encoding=serialization.Encoding.PEM,
@@ -94,16 +106,22 @@ def save_rsa_public_key(path: str, public_key: object) -> None:
         fh.write(data)
 
 
-def load_rsa_private_key(path: str) -> object:
+def load_rsa_private_key(path: str) -> RSAPrivateKey:
     """Load an RSA private key from PEM."""
     with open(path, "rb") as fh:
-        return serialization.load_pem_private_key(fh.read(), password=None)
+        key = serialization.load_pem_private_key(fh.read(), password=None)
+    if not isinstance(key, RSAPrivateKey):
+        raise ValueError(f"{path} is not an RSA private key")
+    return key
 
 
-def load_rsa_public_key(path: str) -> object:
+def load_rsa_public_key(path: str) -> RSAPublicKey:
     """Load an RSA public key from PEM."""
     with open(path, "rb") as fh:
-        return serialization.load_pem_public_key(fh.read())
+        key = serialization.load_pem_public_key(fh.read())
+    if not isinstance(key, RSAPublicKey):
+        raise ValueError(f"{path} is not an RSA public key")
+    return key
 
 
 # --------------------------------------------------------------------------- #
@@ -121,12 +139,12 @@ def aes_decrypt(nonce: bytes, ciphertext: bytes, key: bytes) -> bytes:
     return AESGCM(key).decrypt(nonce, ciphertext, None)
 
 
-def rsa_wrap(data: bytes, public_key: object) -> bytes:
+def rsa_wrap(data: bytes, public_key: RSAPublicKey) -> bytes:
     """Wrap a small payload (e.g. an AES key) with an RSA public key (OAEP)."""
     return public_key.encrypt(data, _oaep())
 
 
-def rsa_unwrap(wrapped: bytes, private_key: object) -> bytes:
+def rsa_unwrap(wrapped: bytes, private_key: RSAPrivateKey) -> bytes:
     """Unwrap an OAEP-encrypted payload with the RSA private key."""
     return private_key.decrypt(wrapped, _oaep())
 
@@ -139,7 +157,11 @@ def encrypt_bytes(
     key: bytes | None = None,
     password: PasswordLike | None = None,
 ) -> bytes:
-    """Encrypt bytes into a v1 (symmetric) RVLT blob."""
+    """Encrypt bytes into a v1 (symmetric) RVLT blob.
+
+    A random salt is always stored, but it is only used when the key is
+    derived from a password. With ``key=``, the given key is used directly.
+    """
     salt = os.urandom(C.SALT_SIZE)
     if key is None and password is not None:
         key = derive_key(password, salt)
@@ -167,7 +189,7 @@ def decrypt_bytes(
     return aes_decrypt(parsed.nonce, parsed.ciphertext, key)
 
 
-def encrypt_bytes_hybrid(data: bytes, public_key: object) -> bytes:
+def encrypt_bytes_hybrid(data: bytes, public_key: RSAPublicKey) -> bytes:
     """Encrypt bytes into a v2 (hybrid) RVLT blob using an RSA public key."""
     file_key = generate_key()
     nonce, ciphertext = aes_encrypt(data, file_key)
@@ -175,7 +197,7 @@ def encrypt_bytes_hybrid(data: bytes, public_key: object) -> bytes:
     return ctr.pack_hybrid(nonce, wrapped_key, ciphertext)
 
 
-def decrypt_bytes_hybrid(blob: bytes, private_key: object) -> bytes:
+def decrypt_bytes_hybrid(blob: bytes, private_key: RSAPrivateKey) -> bytes:
     """Decrypt a v2 (hybrid) RVLT blob using the RSA private key."""
     parsed = ctr.unpack(blob)
     if parsed.version != C.VERSION_HYBRID:
@@ -209,7 +231,7 @@ def decrypt_file(
         fh.write(data)
 
 
-def encrypt_file_hybrid(in_path: str, out_path: str, public_key: object) -> None:
+def encrypt_file_hybrid(in_path: str, out_path: str, public_key: RSAPublicKey) -> None:
     """Encrypt a file to ``out_path`` (hybrid)."""
     with open(in_path, "rb") as fh:
         data = fh.read()
@@ -218,7 +240,7 @@ def encrypt_file_hybrid(in_path: str, out_path: str, public_key: object) -> None
         fh.write(blob)
 
 
-def decrypt_file_hybrid(in_path: str, out_path: str, private_key: object) -> None:
+def decrypt_file_hybrid(in_path: str, out_path: str, private_key: RSAPrivateKey) -> None:
     """Decrypt a file (hybrid)."""
     with open(in_path, "rb") as fh:
         blob = fh.read()

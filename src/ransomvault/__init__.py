@@ -7,8 +7,9 @@ key-exchange model work, for security education and defensive research.
 * RSA-4096 (OAEP) hybrid key wrapping — the realistic ransomware model
 * scrypt password-based key derivation
 
-It is **not** malware: originals are always kept and recovery keys are always
-generated locally, so every scenario is fully reversible.
+It is **not** malware: originals are never deleted, and when you use the
+built in ``keygen`` command the private key is generated and kept locally, so
+every scenario can be reversed.
 """
 
 from __future__ import annotations

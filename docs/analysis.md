@@ -8,6 +8,11 @@ where it is cryptographically weak, and how an educational tool differs in
 > **Note:** The sample C program is **functional destructive ransomware**.
 > It deletes the victim's files, demands payment, and recurses across `/home/`.
 > It is discussed here only for analysis — it is not included in this repo.
+>
+> **About the evidence:** because the sample's source is not in this
+> repository, the quoted lines and descriptions of its behavior below cannot
+> be checked from here. Statements about RansomVault can be checked against the
+> code in `src/` and the tests in `tests/`.
 
 ---
 
@@ -19,13 +24,13 @@ where it is cryptographically weak, and how an educational tool differs in
 | Language | C + OpenSSL EVP | Python 3 + `cryptography` |
 | Cipher | AES-256-**CBC** | AES-256-**GCM** |
 | Integrity | none | authenticated (GCM tag) |
-| Key | hardcoded string in binary | random per run / per file |
+| Key | hardcoded string in binary | random per file (hybrid), random per run (key file), or from a password |
 | IV / nonce | hardcoded, reused on every file | fresh random per file |
 | Key wrapping | none | RSA-4096 / OAEP (hybrid) |
 | Target | `/home/` (all users) | one user-chosen folder |
 | Originals | **destroyed** (`remove`) | **kept** |
 | Ransom note | demands Bitcoin + email | labeled simulation, no payment |
-| Recoverable by victim | only by paying | always (key kept local) |
+| Recoverable by victim | only by paying | yes, with the locally kept key (or because the originals are kept) |
 
 ---
 
@@ -66,9 +71,11 @@ unsigned char key[] = "12345678901234561234567890123456";
 Anyone who obtains the binary can recover the key in seconds with `strings`.
 A single extraction decrypts **every** file the sample ever encrypted.
 
-RansomVault derives keys from `os.urandom` (never hardcoded), and in hybrid
-mode generates a **fresh AES key per file**, each wrapped by an RSA-4096 public
-key. There is no single string to extract.
+RansomVault never hardcodes keys: they come from `os.urandom` or, in password
+mode, from scrypt. In hybrid mode it generates a **fresh AES key per file**,
+each wrapped by an RSA-4096 public key, so there is no single string in the
+program to extract. (In key file mode one random key covers all files, but it
+is stored in a separate file, not in the program.)
 
 ---
 
@@ -78,13 +85,15 @@ key. There is no single string to extract.
 |---|---|---|
 | Keys per file | one global key | one random AES key per file |
 | How victim recovers | extract the hardcoded string | obtain the RSA **private** key |
-| Realism | low — "break once, decrypt all" | high — matches real ransomware hybrid model |
+| Weakness | "break once, decrypt all" | needs the RSA private key |
 
-The C sample's flat key design is operationally weak: it is the *opposite* of
-how modern ransomware (WannaCry, LockBit, REvil) works. Those families generate
-a random symmetric key per file and wrap it with the attacker's RSA public key,
-so that only the holder of the private key can recover them. RansomVault's
-hybrid mode intentionally models that realistic design.
+The C sample's single hardcoded key is weak: anyone who extracts it can
+decrypt everything. The hybrid design avoids this. A random symmetric key is
+generated for each file and wrapped with the attacker's public key, so only the
+holder of the private key can recover the files. Ransomware commonly uses this
+kind of design, although the exact ciphers differ between families; this
+document does not analyze any specific family. RansomVault's hybrid mode models
+the design.
 
 ---
 
@@ -111,8 +120,8 @@ technical one — and it is entirely absent from a teaching tool.
 ## 5. Code-quality observations
 
 - **No error checking.** The sample never validates `fopen` or `malloc` returns;
-  a failure crashes or corrupts output silently. RansomVault uses `with` blocks
-  and explicit exception handling.
+  a failure crashes or corrupts output silently. RansomVault uses `with` blocks,
+  and the CLI reports each file that fails instead of stopping.
 - **Unsafe string math.** `last_four = &ent->d_name[len-4]` has no guard for
   names shorter than 4 characters → undefined behavior. Python's slicing is
   bounds-safe.
@@ -132,13 +141,13 @@ technical one — and it is entirely absent from a teaching tool.
    Random keys, per-file nonces, authenticated encryption, and a realistic
    hybrid key scheme — vs. a static key, reused IV, and unauthenticated CBC.
 2. **Real ransomware optimizes for operations, not crypto perfection.**
-   Hardcoded keys and reused IVs appear in actual samples because speed,
-   reliability, and payment flow matter more to attackers than textbook
-   hygiene. That is exactly the kind of weakness defenders can exploit.
+   This sample uses a hardcoded key and a reused IV. Mistakes like these
+   are a weakness that defenders can exploit, for example by pulling the key
+   out of the binary.
 3. **The line between "tool" and "malware" is behavior, not crypto.**
    The cipher (AES) is the same in both. What separates a simulation from
-   ransomware is **destruction of originals, extortion, and wide propagation** —
-   all of which RansomVault deliberately omits.
+   ransomware is **destruction of originals, extortion, and wide propagation**.
+   RansomVault deliberately leaves all of these out.
 
 In short: cryptographically, RansomVault is the more *correct* implementation;
 behaviorally, it is deliberately the *safer* one.
